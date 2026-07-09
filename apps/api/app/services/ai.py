@@ -51,7 +51,9 @@ def heuristic_parse_worklog(raw_input: str, work_date: date) -> list[TaskCandida
 
     candidates: list[TaskCandidate] = []
     for part in parts[:12]:
-        title = re.sub(r"^(今天|今日|明天|下午|上午|计划|更新)[:：]?", "", part).strip()
+        title = re.sub(r"^(今天|今日|明天|下午|上午|计划|更新|会议纪要|邮件|工作记录|备忘)[:：]?", "", part).strip()
+        if not title or title in {"会议纪要", "邮件", "工作记录", "备忘"}:
+            continue
         if len(title) > 120:
             title = title[:117] + "..."
         candidates.append(
@@ -82,7 +84,12 @@ def parse_worklog(raw_input: str, work_date: date) -> list[TaskCandidate]:
                 "role": "system",
                 "content": (
                     "你是个人工作助手的信息抽取器。只输出 JSON，不要 Markdown。"
+                    "用户可能输入一大段会议纪要、邮件、聊天记录或工作备忘。"
+                    "请拆解出多个可执行任务候选项，而不是把整段文本压成一条。"
+                    "重点抽取行动项、后续跟进、待确认事项、风险问题、明确完成事项和计划事项。"
+                    "每条候选任务标题必须短而明确，避免照抄整段原文；上下文放入 note。"
                     "不要编造用户没提到的信息。项目不明确时使用“未归类”。"
+                    "如果原文没有任何可执行事项，返回空 candidates。"
                 ),
             },
             {
@@ -110,12 +117,15 @@ def parse_worklog(raw_input: str, work_date: date) -> list[TaskCandidate]:
             },
         ],
     )
-    payload = _load_json_content(response.choices[0].message.content or "{}")
-    if isinstance(payload, list):
-        candidates_payload = payload
-    else:
-        candidates_payload = payload.get("candidates", [])
-    return [TaskCandidate.model_validate(item) for item in candidates_payload]
+    try:
+        payload = _load_json_content(response.choices[0].message.content or "{}")
+        if isinstance(payload, list):
+            candidates_payload = payload
+        else:
+            candidates_payload = payload.get("candidates", [])
+        return [TaskCandidate.model_validate(item) for item in candidates_payload]
+    except Exception:
+        return heuristic_parse_worklog(raw_input, work_date)
 
 
 def _fallback_report_content(report_type: ReportType, start: date, end: date, tasks: list[Task]) -> str:

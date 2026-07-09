@@ -2,14 +2,19 @@
 
 import {
   Archive,
+  BarChart3,
+  CalendarDays,
   Check,
   Clipboard,
   FileText,
   FolderKanban,
+  LayoutDashboard,
   Loader2,
+  ListTodo,
   Plus,
   RefreshCcw,
   Send,
+  Settings,
   Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -65,6 +70,19 @@ const reportTypeLabels: Record<ReportType, string> = {
   weekly: "周报",
 };
 
+type DraftCandidate = Candidate & {
+  clientId: string;
+};
+
+function createClientId() {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function toDraftCandidate(candidate: Candidate): DraftCandidate {
+  return { ...candidate, clientId: createClientId() };
+}
+
 function todayISO() {
   return new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Shanghai" });
 }
@@ -98,9 +116,10 @@ export default function Home() {
   const [rawInput, setRawInput] = useState("");
   const [tasks, setTasks] = useState<Task[]>([]);
   const [allTasks, setAllTasks] = useState<Task[]>([]);
+  const [projectTasks, setProjectTasks] = useState<Task[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [worklogs, setWorklogs] = useState<WorkLog[]>([]);
-  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [candidates, setCandidates] = useState<DraftCandidate[]>([]);
   const [reports, setReports] = useState<Report[]>([]);
   const [report, setReport] = useState<GeneratedReport | null>(null);
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
@@ -123,6 +142,7 @@ export default function Home() {
   const [taskFilters, setTaskFilters] = useState({ projectId: "", status: "", type: "" });
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
+  const [projectEditForm, setProjectEditForm] = useState({ name: "", description: "" });
   const [taskForm, setTaskForm] = useState({
     title: "",
     projectId: "",
@@ -146,6 +166,11 @@ export default function Home() {
       type: taskFilters.type as TaskType | undefined,
     });
     setAllTasks(data);
+  }
+
+  async function loadProjectTasks() {
+    const data = await api.listTasks({});
+    setProjectTasks(data);
   }
 
   async function loadProjects() {
@@ -187,6 +212,7 @@ export default function Home() {
 
   useEffect(() => {
     loadProjects().catch((error) => setMessage(error.message));
+    loadProjectTasks().catch((error) => setMessage(error.message));
     loadAiSettings().catch((error) => setMessage(error.message));
     loadWorklogs().catch((error) => setMessage(error.message));
   }, []);
@@ -218,7 +244,7 @@ export default function Home() {
     setMessage("");
     try {
       const data = await api.parseWorklog(rawInput, workDate);
-      setCandidates(data.candidates);
+      setCandidates(data.candidates.map(toDraftCandidate));
       if (!data.candidates.length) setMessage("没有识别出任务，可以直接补一条候选项。");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "解析失败");
@@ -228,14 +254,28 @@ export default function Home() {
   }
 
   async function saveCandidates() {
+    const cleanedCandidates = candidates
+      .map(({ clientId: _clientId, ...candidate }) => ({ ...candidate, title: candidate.title.trim() }))
+      .filter((candidate) => candidate.title);
+    if (!cleanedCandidates.length) {
+      setMessage("请至少保留 1 条有标题的候选任务");
+      return;
+    }
     setLoading("save");
     setMessage("");
     try {
-      await api.saveWorklog(rawInput, workDate, candidates);
+      const sourceInput =
+        rawInput.trim() ||
+        `手动保存：${cleanedCandidates
+          .map((candidate) => candidate.title)
+          .slice(0, 3)
+          .join("；")}`;
+      await api.saveWorklog(sourceInput, workDate, cleanedCandidates);
       setRawInput("");
       setCandidates([]);
       await loadTasks();
       await loadAllTasks();
+      await loadProjectTasks();
       await loadWorklogs();
       setMessage("记录已保存");
     } catch (error) {
@@ -249,6 +289,7 @@ export default function Home() {
     await api.updateTaskStatus(taskId, status);
     await loadTasks();
     await loadAllTasks();
+    await loadProjectTasks();
   }
 
   async function createTask() {
@@ -271,6 +312,7 @@ export default function Home() {
       setTaskForm({ ...taskForm, title: "", note: "" });
       await loadTasks();
       await loadAllTasks();
+      await loadProjectTasks();
       setMessage("任务已创建");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "创建任务失败");
@@ -285,6 +327,7 @@ export default function Home() {
       await api.deleteTask(taskId);
       await loadTasks();
       await loadAllTasks();
+      await loadProjectTasks();
       setMessage("任务已删除");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "删除任务失败");
@@ -336,6 +379,7 @@ export default function Home() {
       });
       await loadTasks();
       await loadAllTasks();
+      await loadProjectTasks();
       setMessage("任务已更新");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "更新任务失败");
@@ -383,11 +427,34 @@ export default function Home() {
     setMessage(status === "archived" ? "项目已归档" : "项目状态已更新");
   }
 
+  async function saveProjectEdit() {
+    if (!selectedProject) return;
+    if (!projectEditForm.name.trim()) {
+      setMessage("项目名称不能为空");
+      return;
+    }
+    setLoading("edit-project");
+    try {
+      const saved = await api.updateProject(selectedProject.id, {
+        name: projectEditForm.name.trim(),
+        description: projectEditForm.description || null,
+      });
+      await loadProjects();
+      setSelectedProjectId(saved.id);
+      setMessage("项目信息已更新");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "更新项目失败");
+    } finally {
+      setLoading(null);
+    }
+  }
+
   async function deleteProject(projectId: string) {
     setLoading(`delete-project-${projectId}`);
     try {
       await api.deleteProject(projectId);
       await loadProjects();
+      await loadProjectTasks();
       if (selectedProjectId === projectId) setSelectedProjectId("");
       setMessage("项目已删除");
     } catch (error) {
@@ -526,6 +593,7 @@ export default function Home() {
         priority: "medium",
         workDate,
         note: "",
+        clientId: createClientId(),
       },
     ]);
   }
@@ -542,7 +610,7 @@ export default function Home() {
 
   const projectTaskCounts = useMemo(() => {
     const counts = new Map<string, { total: number; blocked: number; unfinished: number }>();
-    [...tasks, ...allTasks].forEach((task) => {
+    projectTasks.forEach((task) => {
       const current = counts.get(task.project_id) ?? { total: 0, blocked: 0, unfinished: 0 };
       current.total += 1;
       if (task.status === "blocked") current.blocked += 1;
@@ -550,17 +618,25 @@ export default function Home() {
       counts.set(task.project_id, current);
     });
     return counts;
-  }, [tasks, allTasks]);
+  }, [projectTasks]);
 
   const selectedProject = useMemo(
     () => projects.find((project) => project.id === selectedProjectId) ?? projects[0] ?? null,
     [projects, selectedProjectId],
   );
 
+  useEffect(() => {
+    if (!selectedProject) {
+      setProjectEditForm({ name: "", description: "" });
+      return;
+    }
+    setProjectEditForm({ name: selectedProject.name, description: selectedProject.description ?? "" });
+  }, [selectedProject]);
+
   const selectedProjectTasks = useMemo(() => {
     if (!selectedProject) return [];
-    return allTasks.filter((task) => task.project_id === selectedProject.id);
-  }, [allTasks, selectedProject]);
+    return projectTasks.filter((task) => task.project_id === selectedProject.id);
+  }, [projectTasks, selectedProject]);
 
   const weekDays = useMemo(() => weekDaysISO(workDate), [workDate]);
   const weekdayLabels = ["一", "二", "三", "四", "五", "六", "日"];
@@ -577,19 +653,24 @@ export default function Home() {
         </div>
         <nav>
           <button className={view === "today" ? "active" : ""} type="button" onClick={() => setView("today")}>
-            今日工作台
+            <LayoutDashboard size={18} />
+            <span>今日工作台</span>
           </button>
           <button className={view === "tasks" ? "active" : ""} type="button" onClick={() => setView("tasks")}>
-            任务
+            <ListTodo size={18} />
+            <span>任务</span>
           </button>
           <button className={view === "projects" ? "active" : ""} type="button" onClick={() => setView("projects")}>
-            项目
+            <FolderKanban size={18} />
+            <span>项目</span>
           </button>
           <button className={view === "reports" ? "active" : ""} type="button" onClick={() => setView("reports")}>
-            报告
+            <BarChart3 size={18} />
+            <span>报告</span>
           </button>
           <button className={view === "settings" ? "active" : ""} type="button" onClick={() => setView("settings")}>
-            设置
+            <Settings size={18} />
+            <span>设置</span>
           </button>
         </nav>
       </aside>
@@ -612,7 +693,10 @@ export default function Home() {
           </div>
           <div className="dateBox">
             <label>工作日期</label>
-            <input type="date" value={workDate} onChange={(event) => setWorkDate(event.target.value)} />
+            <div className="dateField">
+              <CalendarDays size={16} />
+              <input type="date" value={workDate} onChange={(event) => setWorkDate(event.target.value)} />
+            </div>
           </div>
         </header>
 
@@ -631,7 +715,9 @@ export default function Home() {
           })}
         </section>
 
-        <div className={message ? "toast" : "toastSlot"}>{message}</div>
+        <div className={message ? "toast" : "toastSlot"} aria-live="polite">
+          {message}
+        </div>
 
         <div className="viewFrame">
         {view === "today" ? (
@@ -642,7 +728,7 @@ export default function Home() {
                 <h2>快速记录</h2>
                 <p>计划、进展、阻塞、会议结论都可以放在这里。</p>
               </div>
-              <button className="iconButton" type="button" onClick={() => setRawInput("")} title="清空输入">
+              <button className="iconButton" type="button" onClick={() => setRawInput("")} title="清空输入" aria-label="清空输入">
                 <RefreshCcw size={18} />
               </button>
             </div>
@@ -681,22 +767,37 @@ export default function Home() {
             </div>
             <div className="candidateList">
               {candidates.map((candidate, index) => (
-                <article className="candidate" key={`${candidate.title}-${index}`}>
+                <article className="candidate" key={candidate.clientId}>
                   <input
                     className="titleInput"
                     value={candidate.title}
                     onChange={(event) => updateCandidate(index, { title: event.target.value })}
                     placeholder="任务标题"
                   />
-                  <div className="formGrid">
-                    <input
-                      value={candidate.projectName}
+                  <div className="candidateGrid">
+                    <select
+                      value={candidate.projectName || "未归类"}
                       onChange={(event) => updateCandidate(index, { projectName: event.target.value })}
-                      placeholder="项目"
-                    />
+                      aria-label="选择项目"
+                    >
+                      <option value="未归类">未归类</option>
+                      {candidate.projectName &&
+                      candidate.projectName !== "未归类" &&
+                      !projects.some((project) => project.name === candidate.projectName) ? (
+                        <option value={candidate.projectName}>{candidate.projectName}</option>
+                      ) : null}
+                      {projects
+                        .filter((project) => project.name !== "未归类")
+                        .map((project) => (
+                          <option key={project.id} value={project.name}>
+                            {project.name}
+                          </option>
+                        ))}
+                    </select>
                     <select
                       value={candidate.status}
                       onChange={(event) => updateCandidate(index, { status: event.target.value as TaskStatus })}
+                      aria-label="任务状态"
                     >
                       {statuses.map((status) => (
                         <option key={status} value={status}>
@@ -707,6 +808,7 @@ export default function Home() {
                     <select
                       value={candidate.type}
                       onChange={(event) => updateCandidate(index, { type: event.target.value as TaskType })}
+                      aria-label="任务类型"
                     >
                       {types.map((type) => (
                         <option key={type} value={type}>
@@ -714,15 +816,39 @@ export default function Home() {
                         </option>
                       ))}
                     </select>
+                    <select
+                      value={candidate.priority}
+                      onChange={(event) => updateCandidate(index, { priority: event.target.value as Priority })}
+                      aria-label="任务优先级"
+                    >
+                      {priorities.map((priority) => (
+                        <option key={priority} value={priority}>
+                          {priorityLabels[priority]}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="date"
+                      value={candidate.workDate}
+                      onChange={(event) => updateCandidate(index, { workDate: event.target.value })}
+                      aria-label="任务日期"
+                    />
                     <button
                       className="iconButton danger"
                       type="button"
                       onClick={() => setCandidates((items) => items.filter((_, current) => current !== index))}
                       title="删除候选项"
+                      aria-label="删除候选项"
                     >
                       <Trash2 size={16} />
                     </button>
                   </div>
+                  <textarea
+                    className="candidateNote"
+                    value={candidate.note ?? ""}
+                    onChange={(event) => updateCandidate(index, { note: event.target.value })}
+                    placeholder="补充说明、会议上下文或邮件原句"
+                  />
                 </article>
               ))}
               {!candidates.length ? <p className="empty">还没有候选任务。</p> : null}
@@ -794,6 +920,7 @@ export default function Home() {
                   onClick={() => navigator.clipboard.writeText(reportContent)}
                   disabled={!reportContent}
                   title="复制日报"
+                  aria-label="复制日报"
                 >
                   <Clipboard size={17} />
                 </button>
@@ -852,7 +979,7 @@ export default function Home() {
 
         {view === "tasks" ? (
           <section className="managementGrid taskManagement">
-            <div className="panel">
+            <div className="panel createProjectPanel">
               <div className="panelHead">
                 <div>
                   <h2>{editingTask ? "编辑任务" : "新增任务"}</h2>
@@ -913,7 +1040,7 @@ export default function Home() {
               </div>
             </div>
 
-            <div className="panel listPanel">
+            <div className="panel listPanel taskListPanel">
               <div className="panelHead">
                 <div>
                   <h2>任务筛选</h2>
@@ -969,7 +1096,7 @@ export default function Home() {
                     <button className="secondary compact" type="button" onClick={() => startEditTask(task)}>
                       编辑
                     </button>
-                    <button className="iconButton danger" type="button" onClick={() => deleteTask(task.id)} title="删除任务">
+                    <button className="iconButton danger" type="button" onClick={() => deleteTask(task.id)} title="删除任务" aria-label="删除任务">
                       <Trash2 size={16} />
                     </button>
                   </article>
@@ -982,7 +1109,7 @@ export default function Home() {
 
         {view === "projects" ? (
           <section className="managementGrid projectManagement">
-            <div className="panel">
+            <div className="panel reportGeneratePanel">
               <div className="panelHead">
                 <div>
                   <h2>新增项目</h2>
@@ -1010,62 +1137,81 @@ export default function Home() {
                 {projects.map((project) => {
                   const count = projectTaskCounts.get(project.id) ?? { total: 0, blocked: 0, unfinished: 0 };
                   return (
-                    <article className="projectItem" key={project.id}>
-                      <div className="projectTitle">
-                        <strong>{project.name}</strong>
-                        <span>{projectStatusLabels[project.status]}</span>
-                      </div>
-                      <p>{project.description || "暂无描述"}</p>
-                      <div className="metrics">
+                    <article className={selectedProject?.id === project.id ? "projectItem selected" : "projectItem"} key={project.id}>
+                      <button className="projectSummary" type="button" onClick={() => setSelectedProjectId(project.id)}>
+                        <div className="projectTitle">
+                          <strong>{project.name}</strong>
+                          <span>{projectStatusLabels[project.status]}</span>
+                        </div>
+                        <p>{project.description || "暂无描述"}</p>
+                      </button>
+                      <div className="metrics compactMetrics">
                         <span>任务 {count.total}</span>
                         <span>未完成 {count.unfinished}</span>
                         <span>阻塞 {count.blocked}</span>
-                      </div>
-                      <div className="projectActions">
-                        <select value={project.status} onChange={(event) => updateProjectStatus(project.id, event.target.value as ProjectStatus)}>
-                          {projectStatuses.map((status) => (
-                            <option value={status} key={status}>
-                              {projectStatusLabels[status]}
-                            </option>
-                          ))}
-                        </select>
-                        <button className="secondary compact" type="button" onClick={() => updateProjectStatus(project.id, "archived")}>
-                          <Archive size={16} />
-                          归档
-                        </button>
-                        <button className="secondary compact" type="button" onClick={() => setSelectedProjectId(project.id)}>
-                          详情
-                        </button>
-                        <button className="iconButton danger" type="button" onClick={() => deleteProject(project.id)} title="删除项目">
-                          <Trash2 size={16} />
-                        </button>
                       </div>
                     </article>
                   );
                 })}
               </div>
             </div>
-            <div className="panel detailPanel">
+            <div className="panel detailPanel projectInspector">
               <div className="panelHead">
                 <div>
                   <h2>项目详情</h2>
                   <p>{selectedProject ? `${selectedProject.name} / ${projectStatusLabels[selectedProject.status]}` : "选择一个项目查看详情。"}</p>
                 </div>
                 {selectedProject ? (
-                  <button
-                    className="secondary compact"
-                    type="button"
-                    onClick={() => {
-                      setTaskFilters({ projectId: selectedProject.id, status: "", type: "" });
-                      setView("tasks");
-                    }}
-                  >
-                    查看任务
-                  </button>
+                  <div className="projectDetailActions">
+                    <select value={selectedProject.status} onChange={(event) => updateProjectStatus(selectedProject.id, event.target.value as ProjectStatus)}>
+                      {projectStatuses.map((status) => (
+                        <option value={status} key={status}>
+                          {projectStatusLabels[status]}
+                        </option>
+                      ))}
+                    </select>
+                    <button className="secondary compact" type="button" onClick={() => updateProjectStatus(selectedProject.id, "archived")}>
+                      <Archive size={16} />
+                      归档
+                    </button>
+                    <button
+                      className="secondary compact"
+                      type="button"
+                      onClick={() => {
+                        setTaskFilters({ projectId: selectedProject.id, status: "", type: "" });
+                        setView("tasks");
+                      }}
+                    >
+                      查看任务
+                    </button>
+                    <button className="iconButton danger" type="button" onClick={() => deleteProject(selectedProject.id)} title="删除项目" aria-label="删除项目">
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
                 ) : null}
               </div>
               {selectedProject ? (
                 <div className="detailGrid">
+                  <div className="projectMaintenance">
+                    <h3>基础信息</h3>
+                    <div className="formStack">
+                      <input
+                        value={projectEditForm.name}
+                        onChange={(event) => setProjectEditForm({ ...projectEditForm, name: event.target.value })}
+                        placeholder="项目名称"
+                      />
+                      <textarea
+                        className="smallTextarea"
+                        value={projectEditForm.description}
+                        onChange={(event) => setProjectEditForm({ ...projectEditForm, description: event.target.value })}
+                        placeholder="项目描述"
+                      />
+                      <button className="primary compact" type="button" onClick={saveProjectEdit} disabled={loading === "edit-project"}>
+                        {loading === "edit-project" ? <Loader2 className="spin" size={16} /> : <Check size={16} />}
+                        保存项目信息
+                      </button>
+                    </div>
+                  </div>
                   <div>
                     <h3>关联任务</h3>
                     <div className="tableList compactList">
@@ -1178,6 +1324,7 @@ export default function Home() {
                     onClick={() => navigator.clipboard.writeText(reportContent)}
                     disabled={!reportContent}
                     title="复制报告"
+                    aria-label="复制报告"
                   >
                     <Clipboard size={17} />
                   </button>
@@ -1238,7 +1385,7 @@ export default function Home() {
                     <button className="secondary compact" type="button" onClick={() => openReport(item)}>
                       打开
                     </button>
-                    <button className="iconButton danger" type="button" onClick={() => deleteReport(item.id)} title="删除报告">
+                    <button className="iconButton danger" type="button" onClick={() => deleteReport(item.id)} title="删除报告" aria-label="删除报告">
                       <Trash2 size={16} />
                     </button>
                   </article>
@@ -1251,7 +1398,7 @@ export default function Home() {
 
         {view === "settings" ? (
           <section className="settingsLayout">
-            <div className="panel settingsPanel">
+            <div className="panel settingsPanel aiSettingsPanel">
               <div className="panelHead">
                 <div>
                   <h2>AI 配置</h2>
@@ -1296,7 +1443,7 @@ export default function Home() {
               </div>
             </div>
 
-            <div className="panel settingsPanel">
+            <div className="panel settingsPanel runtimePanel">
               <div className="panelHead">
                 <div>
                   <h2>运行状态</h2>
