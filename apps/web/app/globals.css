@@ -322,11 +322,21 @@ button:disabled {
   margin-bottom: 8px;
 }
 
+.toastSlot {
+  height: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .weekStrip {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(118px, 1fr));
   gap: 8px;
   margin-bottom: 8px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 2px;
 }
 
 .weekDay {
@@ -358,6 +368,7 @@ button:disabled {
 }
 
 .viewFrame {
+  height: 100%;
   min-height: 0;
   overflow: hidden;
 }
@@ -653,12 +664,24 @@ button:disabled {
 }
 
 .projectManagement {
-  grid-template-rows: minmax(0, 0.54fr) minmax(0, 0.46fr);
+  grid-template-rows: 250px minmax(0, 1fr);
+  align-content: stretch;
 }
 
 .projectManagement > .panel:first-child,
 .projectManagement > .projectListPanel {
   min-height: 0;
+}
+
+.projectManagement > .panel:first-child {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.projectManagement > .panel:first-child .formStack {
+  min-height: 0;
+  overflow: auto;
 }
 
 .listPanel {
@@ -751,6 +774,7 @@ button:disabled {
   border-radius: 8px;
   background: #fff;
   padding: 14px;
+  min-height: 0;
 }
 
 .projectTitle {

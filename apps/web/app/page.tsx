@@ -631,7 +631,7 @@ export default function Home() {
           })}
         </section>
 
-        {message ? <div className="toast">{message}</div> : null}
+        <div className={message ? "toast" : "toastSlot"}>{message}</div>
 
         <div className="viewFrame">
         {view === "today" ? (
