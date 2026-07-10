@@ -7,6 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.api.projects import router as projects_router
 from app.api.reports import router as reports_router
 from app.api.settings import router as settings_router
+from app.api.task_progresses import router as task_progresses_router
 from app.api.tasks import router as tasks_router
 from app.api.worklogs import router as worklogs_router
 from app.core.config import get_settings
@@ -76,6 +77,7 @@ def health():
 
 app.include_router(projects_router)
 app.include_router(tasks_router)
+app.include_router(task_progresses_router)
 app.include_router(worklogs_router)
 app.include_router(reports_router)
 app.include_router(settings_router)

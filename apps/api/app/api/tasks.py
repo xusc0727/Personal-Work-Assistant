@@ -1,7 +1,7 @@
-from datetime import date
+from datetime import date, datetime, time
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
@@ -24,6 +24,10 @@ def task_out(task: Task) -> dict:
         status=task.status,
         priority=task.priority,
         work_date=task.work_date,
+        start_date=task.start_date,
+        due_date=task.due_date,
+        next_action_date=task.next_action_date,
+        completed_at=task.completed_at,
         note=task.note,
         source_log_id=task.source_log_id,
         created_at=task.created_at,
@@ -43,7 +47,15 @@ def list_tasks(
 ):
     stmt = select(Task).options(joinedload(Task.project))
     if date_:
-        stmt = stmt.where(Task.work_date == date_)
+        day_start = datetime.combine(date_, time.min)
+        day_end = datetime.combine(date_, time.max)
+        active_statuses = [TaskStatus.todo, TaskStatus.doing, TaskStatus.blocked]
+        stmt = stmt.where(
+            or_(
+                and_(Task.status.in_(active_statuses), Task.next_action_date <= date_),
+                and_(Task.completed_at >= day_start, Task.completed_at <= day_end),
+            )
+        )
     if start_date:
         stmt = stmt.where(Task.work_date >= start_date)
     if end_date:
@@ -54,7 +66,7 @@ def list_tasks(
         stmt = stmt.where(Task.status == status)
     if type:
         stmt = stmt.where(Task.type == type)
-    tasks = db.scalars(stmt.order_by(Task.work_date.desc(), Task.updated_at.desc())).all()
+    tasks = db.scalars(stmt.order_by(Task.next_action_date.asc(), Task.due_date.asc(), Task.updated_at.desc())).all()
     return ok([task_out(task) for task in tasks])
 
 
@@ -74,6 +86,10 @@ def create_task(payload: TaskCreate, db: Session = Depends(get_db)):
         status=payload.status,
         priority=payload.priority,
         work_date=payload.work_date,
+        start_date=payload.start_date,
+        due_date=payload.due_date,
+        next_action_date=payload.next_action_date or payload.work_date,
+        completed_at=datetime.now() if payload.status == TaskStatus.done else None,
         note=payload.note,
     )
     db.add(task)
@@ -88,10 +104,16 @@ def update_task(task_id: str, payload: TaskUpdate, db: Session = Depends(get_db)
     task = db.get(Task, task_id)
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    for field, value in changes.items():
         if field == "project_id" and value and not db.get(Project, value):
             raise HTTPException(status_code=404, detail="项目不存在")
         setattr(task, field, value)
+    if "status" in changes:
+        if task.status == TaskStatus.done and task.completed_at is None:
+            task.completed_at = datetime.now()
+        elif task.status != TaskStatus.done:
+            task.completed_at = None
     db.commit()
     db.refresh(task)
     task = db.scalar(select(Task).options(joinedload(Task.project)).where(Task.id == task.id))

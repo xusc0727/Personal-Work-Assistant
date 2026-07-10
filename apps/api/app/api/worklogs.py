@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
@@ -56,6 +56,10 @@ def create_worklog(payload: WorkLogCreate, db: Session = Depends(get_db)):
             status=item.status,
             priority=item.priority,
             work_date=item.work_date,
+            start_date=item.start_date,
+            due_date=item.due_date,
+            next_action_date=item.next_action_date or item.work_date,
+            completed_at=datetime.now() if item.status.value == "done" else None,
             note=item.note,
             source_log_id=log.id,
         )

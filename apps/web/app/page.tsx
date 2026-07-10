@@ -11,11 +11,14 @@ import {
   LayoutDashboard,
   Loader2,
   ListTodo,
+  MessageSquarePlus,
+  Pencil,
   Plus,
   RefreshCcw,
   Send,
   Settings,
   Trash2,
+  X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -29,6 +32,7 @@ import {
   Report,
   ReportType,
   Task,
+  TaskProgress,
   TaskStatus,
   TaskType,
   WorkLog,
@@ -74,6 +78,12 @@ type DraftCandidate = Candidate & {
   clientId: string;
 };
 
+type ProgressForm = {
+  content: string;
+  statusAfter: TaskStatus;
+  nextActionDate: string;
+};
+
 function createClientId() {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -110,13 +120,29 @@ function weekDaysISO(baseDate: string) {
   });
 }
 
+function plusDays(dateString: string, days: number) {
+  const date = new Date(`${dateString}T00:00:00+08:00`);
+  date.setDate(date.getDate() + days);
+  return date.toLocaleDateString("sv-SE", { timeZone: "Asia/Shanghai" });
+}
+
+function deadlineText(task: Task, baseDate: string) {
+  if (!task.due_date || ["done", "cancelled"].includes(task.status)) return null;
+  if (task.due_date < baseDate) return "已逾期";
+  if (task.due_date === baseDate) return "今日截止";
+  if (task.due_date <= plusDays(baseDate, 3)) return `${task.due_date.slice(5)} 截止`;
+  return `截止 ${task.due_date.slice(5)}`;
+}
+
 export default function Home() {
   const [view, setView] = useState<"today" | "tasks" | "projects" | "reports" | "settings">("today");
   const [workDate, setWorkDate] = useState(todayISO());
   const [rawInput, setRawInput] = useState("");
+  const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [allTasks, setAllTasks] = useState<Task[]>([]);
   const [projectTasks, setProjectTasks] = useState<Task[]>([]);
+  const [taskProgresses, setTaskProgresses] = useState<TaskProgress[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [worklogs, setWorklogs] = useState<WorkLog[]>([]);
   const [candidates, setCandidates] = useState<DraftCandidate[]>([]);
@@ -139,9 +165,15 @@ export default function Home() {
   const [aiForm, setAiForm] = useState({ apiKey: "", baseUrl: "", model: "gpt-4.1-mini" });
   const [loading, setLoading] = useState<string | null>(null);
   const [message, setMessage] = useState("");
-  const [taskFilters, setTaskFilters] = useState({ projectId: "", status: "", type: "" });
+  const [taskFilters, setTaskFilters] = useState({ projectId: "", status: "", type: "", schedule: "" });
   const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [taskModalOpen, setTaskModalOpen] = useState(false);
+  const [expandedProgressTaskId, setExpandedProgressTaskId] = useState<string | null>(null);
+  const [progressForms, setProgressForms] = useState<Record<string, ProgressForm>>({});
+  const [editingProgressId, setEditingProgressId] = useState<string | null>(null);
+  const [progressEditForm, setProgressEditForm] = useState<ProgressForm>({ content: "", statusAfter: "doing", nextActionDate: todayISO() });
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
+  const [projectModalMode, setProjectModalMode] = useState<"create" | "edit" | null>(null);
   const [projectEditForm, setProjectEditForm] = useState({ name: "", description: "" });
   const [taskForm, setTaskForm] = useState({
     title: "",
@@ -150,6 +182,9 @@ export default function Home() {
     status: "todo" as TaskStatus,
     priority: "medium" as Priority,
     workDate: todayISO(),
+    startDate: "",
+    dueDate: "",
+    nextActionDate: todayISO(),
     note: "",
   });
   const [projectForm, setProjectForm] = useState({ name: "", description: "" });
@@ -171,6 +206,11 @@ export default function Home() {
   async function loadProjectTasks() {
     const data = await api.listTasks({});
     setProjectTasks(data);
+  }
+
+  async function loadTaskProgresses() {
+    const data = await api.listTaskProgresses();
+    setTaskProgresses(data);
   }
 
   async function loadProjects() {
@@ -213,6 +253,7 @@ export default function Home() {
   useEffect(() => {
     loadProjects().catch((error) => setMessage(error.message));
     loadProjectTasks().catch((error) => setMessage(error.message));
+    loadTaskProgresses().catch((error) => setMessage(error.message));
     loadAiSettings().catch((error) => setMessage(error.message));
     loadWorklogs().catch((error) => setMessage(error.message));
   }, []);
@@ -230,10 +271,13 @@ export default function Home() {
 
   const todayTaskStats = useMemo(() => {
     const done = tasks.filter((task) => task.status === "done").length;
-    const blocked = tasks.filter((task) => task.status === "blocked").length;
     const active = tasks.filter((task) => ["todo", "doing"].includes(task.status)).length;
-    return { total: tasks.length, done, blocked, active };
-  }, [tasks]);
+    const overdue = tasks.filter((task) => task.due_date && task.due_date < workDate && !["done", "cancelled"].includes(task.status)).length;
+    const upcoming = tasks.filter(
+      (task) => task.due_date && task.due_date >= workDate && task.due_date <= plusDays(workDate, 3) && !["done", "cancelled"].includes(task.status),
+    ).length;
+    return { total: tasks.length, done, overdue, upcoming, active };
+  }, [tasks, workDate]);
 
   async function parseInput() {
     if (rawInput.trim().length < 2) {
@@ -273,6 +317,7 @@ export default function Home() {
       await api.saveWorklog(sourceInput, workDate, cleanedCandidates);
       setRawInput("");
       setCandidates([]);
+      setQuickCaptureOpen(false);
       await loadTasks();
       await loadAllTasks();
       await loadProjectTasks();
@@ -292,6 +337,102 @@ export default function Home() {
     await loadProjectTasks();
   }
 
+  function progressFormFor(task: Task): ProgressForm {
+    return progressForms[task.id] ?? {
+      content: "",
+      statusAfter: task.status,
+      nextActionDate: task.next_action_date,
+    };
+  }
+
+  function updateProgressForm(task: Task, patch: Partial<ProgressForm>) {
+    setProgressForms((forms) => ({
+      ...forms,
+      [task.id]: {
+        ...(forms[task.id] ?? { content: "", statusAfter: task.status, nextActionDate: task.next_action_date }),
+        ...patch,
+      },
+    }));
+  }
+
+  function toggleProgressComposer(task: Task) {
+    setExpandedProgressTaskId((current) => (current === task.id ? null : task.id));
+    setProgressForms((forms) => forms[task.id] ? forms : { ...forms, [task.id]: progressFormFor(task) });
+  }
+
+  async function saveTaskProgress(task: Task) {
+    const form = progressFormFor(task);
+    if (!form.content.trim()) {
+      setMessage("请填写当天对此任务做了什么");
+      return;
+    }
+    setLoading(`save-progress-${task.id}`);
+    setMessage("");
+    try {
+      await api.createTaskProgress(task.id, {
+        progressDate: workDate,
+        content: form.content.trim(),
+        statusAfter: form.statusAfter,
+        nextActionDate: form.nextActionDate || null,
+      });
+      setProgressForms((forms) => ({
+        ...forms,
+        [task.id]: { content: "", statusAfter: form.statusAfter, nextActionDate: form.nextActionDate },
+      }));
+      await Promise.all([loadTasks(), loadAllTasks(), loadProjectTasks(), loadTaskProgresses()]);
+      setMessage("任务进度已保存");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "保存任务进度失败");
+    } finally {
+      setLoading(null);
+    }
+  }
+
+  function startEditProgress(progress: TaskProgress) {
+    setEditingProgressId(progress.id);
+    setProgressEditForm({
+      content: progress.content,
+      statusAfter: progress.status_after ?? "doing",
+      nextActionDate: progress.next_action_date ?? "",
+    });
+  }
+
+  async function saveProgressEdit(progress: TaskProgress) {
+    if (!progressEditForm.content.trim()) {
+      setMessage("进度说明不能为空");
+      return;
+    }
+    setLoading(`edit-progress-${progress.id}`);
+    try {
+      await api.updateTaskProgress(progress.id, {
+        content: progressEditForm.content.trim(),
+        statusAfter: progressEditForm.statusAfter,
+        nextActionDate: progressEditForm.nextActionDate || null,
+      });
+      setEditingProgressId(null);
+      await Promise.all([loadTasks(), loadAllTasks(), loadProjectTasks(), loadTaskProgresses()]);
+      setMessage("任务进度已更新");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "更新任务进度失败");
+    } finally {
+      setLoading(null);
+    }
+  }
+
+  async function deleteTaskProgress(progressId: string) {
+    setLoading(`delete-progress-${progressId}`);
+    try {
+      await api.deleteTaskProgress(progressId);
+      if (editingProgressId === progressId) setEditingProgressId(null);
+      await loadTaskProgresses();
+      setMessage("任务进度已删除");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "删除任务进度失败");
+    } finally {
+      setLoading(null);
+    }
+  }
+
   async function createTask() {
     if (!taskForm.title.trim()) {
       setMessage("任务标题不能为空");
@@ -307,12 +448,17 @@ export default function Home() {
         status: taskForm.status,
         priority: taskForm.priority,
         workDate: taskForm.workDate,
+        startDate: taskForm.startDate || null,
+        dueDate: taskForm.dueDate || null,
+        nextActionDate: taskForm.nextActionDate || taskForm.workDate,
         note: taskForm.note || null,
       });
       setTaskForm({ ...taskForm, title: "", note: "" });
       await loadTasks();
       await loadAllTasks();
       await loadProjectTasks();
+      await loadTaskProgresses();
+      setTaskModalOpen(false);
       setMessage("任务已创建");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "创建任务失败");
@@ -328,6 +474,7 @@ export default function Home() {
       await loadTasks();
       await loadAllTasks();
       await loadProjectTasks();
+      await loadTaskProgresses();
       setMessage("任务已删除");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "删除任务失败");
@@ -338,6 +485,7 @@ export default function Home() {
 
   function startEditTask(task: Task) {
     setEditingTask(task);
+    setTaskModalOpen(true);
     setTaskForm({
       title: task.title,
       projectId: task.project_id,
@@ -345,6 +493,9 @@ export default function Home() {
       status: task.status,
       priority: task.priority,
       workDate: task.work_date,
+      startDate: task.start_date ?? "",
+      dueDate: task.due_date ?? "",
+      nextActionDate: task.next_action_date,
       note: task.note ?? "",
     });
     setMessage(`正在编辑：${task.title}`);
@@ -365,9 +516,13 @@ export default function Home() {
         status: taskForm.status,
         priority: taskForm.priority,
         workDate: taskForm.workDate,
+        startDate: taskForm.startDate || null,
+        dueDate: taskForm.dueDate || null,
+        nextActionDate: taskForm.nextActionDate || taskForm.workDate,
         note: taskForm.note || null,
       });
       setEditingTask(null);
+      setTaskModalOpen(false);
       setTaskForm({
         title: "",
         projectId: "",
@@ -375,6 +530,9 @@ export default function Home() {
         status: "todo",
         priority: "medium",
         workDate: todayISO(),
+        startDate: "",
+        dueDate: "",
+        nextActionDate: todayISO(),
         note: "",
       });
       await loadTasks();
@@ -390,6 +548,7 @@ export default function Home() {
 
   function cancelTaskEdit() {
     setEditingTask(null);
+    setTaskModalOpen(false);
     setTaskForm({
       title: "",
       projectId: "",
@@ -397,8 +556,28 @@ export default function Home() {
       status: "todo",
       priority: "medium",
       workDate: todayISO(),
+      startDate: "",
+      dueDate: "",
+      nextActionDate: todayISO(),
       note: "",
     });
+  }
+
+  function openNewTask() {
+    setEditingTask(null);
+    setTaskForm({
+      title: "",
+      projectId: "",
+      type: "plan",
+      status: "todo",
+      priority: "medium",
+      workDate,
+      startDate: "",
+      dueDate: "",
+      nextActionDate: workDate,
+      note: "",
+    });
+    setTaskModalOpen(true);
   }
 
   async function createProject() {
@@ -411,6 +590,7 @@ export default function Home() {
     try {
       await api.createProject({ name: projectForm.name.trim(), description: projectForm.description || null });
       setProjectForm({ name: "", description: "" });
+      setProjectModalMode(null);
       await loadProjects();
       setSelectedProjectId((current) => current || "");
       setMessage("项目已创建");
@@ -441,6 +621,7 @@ export default function Home() {
       });
       await loadProjects();
       setSelectedProjectId(saved.id);
+      setProjectModalMode(null);
       setMessage("项目信息已更新");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "更新项目失败");
@@ -465,6 +646,10 @@ export default function Home() {
   }
 
   async function generateDailyReport() {
+    if (!taskProgresses.some((progress) => progress.progress_date === workDate)) {
+      setMessage("请先为至少一项任务补充当天进度，再生成日报");
+      return;
+    }
     setLoading("report");
     setMessage("");
     try {
@@ -507,6 +692,10 @@ export default function Home() {
   async function generateManagedReport(type: ReportType) {
     const startDate = type === "daily" ? reportRange.startDate : reportRange.weekStartDate;
     const endDate = type === "daily" ? reportRange.startDate : reportRange.weekEndDate;
+    if (!taskProgresses.some((progress) => progress.progress_date >= startDate && progress.progress_date <= endDate)) {
+      setMessage(`所选范围内还没有任务进度，无法生成${reportTypeLabels[type]}`);
+      return;
+    }
     setLoading(`generate-${type}`);
     setMessage("");
     try {
@@ -592,6 +781,9 @@ export default function Home() {
         status: "todo",
         priority: "medium",
         workDate,
+        startDate: "",
+        dueDate: "",
+        nextActionDate: workDate,
         note: "",
         clientId: createClientId(),
       },
@@ -609,16 +801,34 @@ export default function Home() {
   }
 
   const projectTaskCounts = useMemo(() => {
-    const counts = new Map<string, { total: number; blocked: number; unfinished: number }>();
+    const counts = new Map<string, { total: number; blocked: number; unfinished: number; overdue: number; dueSoon: number }>();
     projectTasks.forEach((task) => {
-      const current = counts.get(task.project_id) ?? { total: 0, blocked: 0, unfinished: 0 };
+      const current = counts.get(task.project_id) ?? { total: 0, blocked: 0, unfinished: 0, overdue: 0, dueSoon: 0 };
       current.total += 1;
       if (task.status === "blocked") current.blocked += 1;
-      if (!["done", "cancelled"].includes(task.status)) current.unfinished += 1;
+      if (!["done", "cancelled"].includes(task.status)) {
+        current.unfinished += 1;
+        if (task.due_date && task.due_date < workDate) current.overdue += 1;
+        if (task.due_date && task.due_date >= workDate && task.due_date <= plusDays(workDate, 3)) current.dueSoon += 1;
+      }
       counts.set(task.project_id, current);
     });
     return counts;
-  }, [projectTasks]);
+  }, [projectTasks, workDate]);
+
+  const visibleTasks = useMemo(() => {
+    if (!taskFilters.schedule) return allTasks;
+    return allTasks.filter((task) => {
+      const active = !["done", "cancelled"].includes(task.status);
+      if (taskFilters.schedule === "today") return active && task.next_action_date <= workDate;
+      if (taskFilters.schedule === "overdue") return active && Boolean(task.due_date && task.due_date < workDate);
+      if (taskFilters.schedule === "upcoming") {
+        return active && Boolean(task.due_date && task.due_date >= workDate && task.due_date <= plusDays(workDate, 7));
+      }
+      if (taskFilters.schedule === "no-deadline") return active && !task.due_date;
+      return true;
+    });
+  }, [allTasks, taskFilters.schedule, workDate]);
 
   const selectedProject = useMemo(
     () => projects.find((project) => project.id === selectedProjectId) ?? projects[0] ?? null,
@@ -691,25 +901,36 @@ export default function Home() {
                       : "设置"}
             </h1>
           </div>
-          <div className="dateBox">
-            <label>工作日期</label>
-            <div className="dateField">
-              <CalendarDays size={16} />
-              <input type="date" value={workDate} onChange={(event) => setWorkDate(event.target.value)} />
+          <div className="topbarActions">
+            {view === "today" ? (
+              <button className="primary compact" type="button" onClick={() => setQuickCaptureOpen(true)}>
+                <Plus size={16} />
+                快速记录
+                {candidates.length ? <span className="buttonCount">{candidates.length}</span> : null}
+              </button>
+            ) : null}
+            <div className="dateBox">
+              <label>工作日期</label>
+              <div className="dateField">
+                <CalendarDays size={16} />
+                <input type="date" value={workDate} onChange={(event) => setWorkDate(event.target.value)} />
+              </div>
             </div>
           </div>
         </header>
 
         <section className="weekStrip" aria-label="本周日期">
           {weekDays.map((day, index) => {
-            const dayTasks = tasks.filter((task) => task.work_date === day);
+            const dayTasks = projectTasks.filter(
+              (task) => task.next_action_date === day && !["done", "cancelled"].includes(task.status),
+            );
             const isSelected = day === workDate;
             const isToday = day === todayISO();
             return (
               <button className={isSelected ? "weekDay selected" : "weekDay"} type="button" key={day} onClick={() => setWorkDate(day)}>
                 <span>周{weekdayLabels[index]}</span>
                 <strong>{day.slice(5)}</strong>
-                <small>{isToday ? "今天" : `${dayTasks.length} 任务`}</small>
+                <small>{isToday ? `今天 / ${dayTasks.length} 待推进` : `${dayTasks.length} 待推进`}</small>
               </button>
             );
           })}
@@ -722,6 +943,25 @@ export default function Home() {
         <div className="viewFrame">
         {view === "today" ? (
           <section className="todayCockpit">
+          {quickCaptureOpen ? (
+            <div className="modalBackdrop" role="presentation" onMouseDown={() => setQuickCaptureOpen(false)}>
+              <section
+                className="modalShell captureModal"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="capture-modal-title"
+                onMouseDown={(event) => event.stopPropagation()}
+              >
+                <div className="modalHead">
+                  <div>
+                    <p className="eyebrow">AI Capture</p>
+                    <h2 id="capture-modal-title">快速记录工作</h2>
+                  </div>
+                  <button className="iconButton" type="button" onClick={() => setQuickCaptureOpen(false)} title="关闭" aria-label="关闭快速记录">
+                    <X size={18} />
+                  </button>
+                </div>
+                <div className={candidates.length ? "captureModalGrid hasCandidates" : "captureModalGrid"}>
           <div className="panel inputPanel">
             <div className="panelHead">
               <div>
@@ -827,12 +1067,6 @@ export default function Home() {
                         </option>
                       ))}
                     </select>
-                    <input
-                      type="date"
-                      value={candidate.workDate}
-                      onChange={(event) => updateCandidate(index, { workDate: event.target.value })}
-                      aria-label="任务日期"
-                    />
                     <button
                       className="iconButton danger"
                       type="button"
@@ -842,6 +1076,32 @@ export default function Home() {
                     >
                       <Trash2 size={16} />
                     </button>
+                  </div>
+                  <div className="candidateSchedule" aria-label="任务时间安排">
+                    <label className="fieldLabel">
+                      开始日期
+                      <input
+                        type="date"
+                        value={candidate.startDate ?? ""}
+                        onChange={(event) => updateCandidate(index, { startDate: event.target.value || null })}
+                      />
+                    </label>
+                    <label className="fieldLabel">
+                      截止日期
+                      <input
+                        type="date"
+                        value={candidate.dueDate ?? ""}
+                        onChange={(event) => updateCandidate(index, { dueDate: event.target.value || null })}
+                      />
+                    </label>
+                    <label className="fieldLabel">
+                      下次推进
+                      <input
+                        type="date"
+                        value={candidate.nextActionDate ?? candidate.workDate}
+                        onChange={(event) => updateCandidate(index, { nextActionDate: event.target.value || candidate.workDate })}
+                      />
+                    </label>
                   </div>
                   <textarea
                     className="candidateNote"
@@ -854,11 +1114,15 @@ export default function Home() {
               {!candidates.length ? <p className="empty">还没有候选任务。</p> : null}
             </div>
           </div>
+                </div>
+              </section>
+            </div>
+          ) : null}
           <div className="panel taskPanel">
             <div className="panelHead">
               <div>
-                <h2>今日任务</h2>
-                <p>{tasks.length ? `${tasks.length} 条任务` : "今天还没有工作记录。"}</p>
+                <h2>当日推进</h2>
+                <p>{tasks.length ? `${tasks.length} 条需处理或当日完成任务` : "当天没有待推进或刚完成的任务。"}</p>
               </div>
               <button className="secondary compact" type="button" onClick={generateDailyReport}>
                 {loading === "report" ? <Loader2 className="spin" size={16} /> : <FileText size={16} />}
@@ -872,36 +1136,131 @@ export default function Home() {
               </span>
               <span>
                 <strong>{todayTaskStats.done}</strong>
-                已完成
+                当日完成
               </span>
-              <span className={todayTaskStats.blocked ? "warning" : ""}>
-                <strong>{todayTaskStats.blocked}</strong>
-                阻塞
+              <span className={todayTaskStats.upcoming ? "warning" : ""}>
+                <strong>{todayTaskStats.upcoming}</strong>
+                3 日内截止
+              </span>
+              <span className={todayTaskStats.overdue ? "warning dangerMetric" : "dangerMetric"}>
+                <strong>{todayTaskStats.overdue}</strong>
+                已逾期
               </span>
             </div>
             <div className="taskGroups">
-              {groupedTasks.map(({ status, items }) => (
+              {groupedTasks.filter(({ items }) => items.length).map(({ status, items }) => (
                 <div className="taskGroup" key={status}>
                   <h3>
                     {statusLabels[status]} <span>{items.length}</span>
                   </h3>
-                  {items.map((task) => (
-                    <article className="task" key={task.id}>
-                      <div>
-                        <strong>{task.title}</strong>
-                        <p>
-                          {task.project_name} / {typeLabels[task.type]}
-                        </p>
-                      </div>
-                      <select value={task.status} onChange={(event) => updateStatus(task.id, event.target.value as TaskStatus)}>
-                        {statuses.map((item) => (
-                          <option key={item} value={item}>
-                            {statusLabels[item]}
-                          </option>
-                        ))}
-                      </select>
-                    </article>
-                  ))}
+                  {items.map((task) => {
+                    const isProgressOpen = expandedProgressTaskId === task.id;
+                    const form = progressFormFor(task);
+                    const dayProgresses = taskProgresses.filter((progress) => progress.task_id === task.id && progress.progress_date === workDate);
+                    return (
+                      <article className={isProgressOpen ? "task progressOpen" : "task"} key={task.id}>
+                        <div>
+                          <strong>{task.title}</strong>
+                          <p>
+                            {task.project_name} / {typeLabels[task.type]}
+                          </p>
+                          <div className="taskTiming">
+                            <span>下次 {task.next_action_date}</span>
+                            {deadlineText(task, workDate) ? <span className={task.due_date && task.due_date < workDate ? "overdue" : ""}>{deadlineText(task, workDate)}</span> : null}
+                          </div>
+                        </div>
+                        <select value={task.status} onChange={(event) => updateStatus(task.id, event.target.value as TaskStatus)}>
+                          {statuses.map((item) => (
+                            <option key={item} value={item}>
+                              {statusLabels[item]}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          className="iconButton"
+                          type="button"
+                          onClick={() => startEditTask(task)}
+                          title="调整任务时间"
+                          aria-label="调整任务时间"
+                        >
+                          <CalendarDays size={16} />
+                        </button>
+                        <button
+                          className={isProgressOpen ? "iconButton activeIcon" : "iconButton"}
+                          type="button"
+                          onClick={() => toggleProgressComposer(task)}
+                          title="补充当天进度"
+                          aria-label="补充当天进度"
+                        >
+                          <MessageSquarePlus size={16} />
+                        </button>
+                        {isProgressOpen ? (
+                          <div className="progressComposer">
+                            <textarea
+                              value={form.content}
+                              onChange={(event) => updateProgressForm(task, { content: event.target.value })}
+                              placeholder="今天针对这项任务做了什么？"
+                            />
+                            <div className="progressComposerActions">
+                              <select value={form.statusAfter} onChange={(event) => updateProgressForm(task, { statusAfter: event.target.value as TaskStatus })}>
+                                {statuses.map((status) => (
+                                  <option key={status} value={status}>
+                                    {statusLabels[status]}
+                                  </option>
+                                ))}
+                              </select>
+                              <input type="date" value={form.nextActionDate} onChange={(event) => updateProgressForm(task, { nextActionDate: event.target.value })} />
+                              <button className="primary compact" type="button" onClick={() => saveTaskProgress(task)} disabled={loading === `save-progress-${task.id}`}>
+                                {loading === `save-progress-${task.id}` ? <Loader2 className="spin" size={16} /> : <Check size={16} />}
+                                保存进度
+                              </button>
+                            </div>
+                            <div className="progressList">
+                              {dayProgresses.map((progress) =>
+                                editingProgressId === progress.id ? (
+                                  <div className="progressEdit" key={progress.id}>
+                                    <textarea value={progressEditForm.content} onChange={(event) => setProgressEditForm({ ...progressEditForm, content: event.target.value })} />
+                                    <div className="progressComposerActions">
+                                      <select value={progressEditForm.statusAfter} onChange={(event) => setProgressEditForm({ ...progressEditForm, statusAfter: event.target.value as TaskStatus })}>
+                                        {statuses.map((status) => (
+                                          <option key={status} value={status}>
+                                            {statusLabels[status]}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <input type="date" value={progressEditForm.nextActionDate} onChange={(event) => setProgressEditForm({ ...progressEditForm, nextActionDate: event.target.value })} />
+                                      <button className="secondary compact" type="button" onClick={() => saveProgressEdit(progress)} disabled={loading === `edit-progress-${progress.id}`}>
+                                        保存修改
+                                      </button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <article className="progressEntry" key={progress.id}>
+                                    <div>
+                                      <p>{progress.content}</p>
+                                      <small>
+                                        {statusLabels[progress.status_after ?? task.status]}
+                                        {progress.next_action_date ? ` / 下次推进 ${progress.next_action_date}` : ""}
+                                      </small>
+                                    </div>
+                                    <div className="progressEntryActions">
+                                      <button className="iconButton" type="button" onClick={() => startEditProgress(progress)} title="编辑进度" aria-label="编辑进度">
+                                        <Pencil size={14} />
+                                      </button>
+                                      <button className="iconButton danger" type="button" onClick={() => deleteTaskProgress(progress.id)} title="删除进度" aria-label="删除进度">
+                                        <Trash2 size={14} />
+                                      </button>
+                                    </div>
+                                  </article>
+                                ),
+                              )}
+                              {!dayProgresses.length ? <p className="progressEmpty">这项任务今天还没有进度说明。</p> : null}
+                            </div>
+                          </div>
+                        ) : null}
+                      </article>
+                    );
+                  })}
                 </div>
               ))}
             </div>
@@ -979,18 +1338,24 @@ export default function Home() {
 
         {view === "tasks" ? (
           <section className="managementGrid taskManagement">
-            <div className="panel createProjectPanel">
+            {taskModalOpen ? (
+              <div className="modalBackdrop" role="presentation" onMouseDown={cancelTaskEdit}>
+                <div
+                  className="panel createProjectPanel modalShell taskFormModal"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="task-form-title"
+                  onMouseDown={(event) => event.stopPropagation()}
+                >
               <div className="panelHead">
                 <div>
-                  <h2>{editingTask ? "编辑任务" : "新增任务"}</h2>
-                  <p>{editingTask ? "修改标题、项目、类型、优先级、日期和说明。" : "手动补一条明确任务，保存后会进入任务列表。"}</p>
+                  <h2 id="task-form-title">{editingTask ? "编辑任务" : "新增任务"}</h2>
+                  <p>{editingTask ? "维护任务信息与时间安排；完成日期会随状态自动记录。" : "新增任务时安排下一次推进时间，任务可跨多天持续推进。"}</p>
                 </div>
                 <div className="inlineActions">
-                  {editingTask ? (
-                    <button className="secondary compact" type="button" onClick={cancelTaskEdit}>
-                      取消
-                    </button>
-                  ) : null}
+                  <button className="secondary compact" type="button" onClick={cancelTaskEdit}>
+                    取消
+                  </button>
                   <button
                     className="primary compact"
                     type="button"
@@ -1034,22 +1399,71 @@ export default function Home() {
                       </option>
                     ))}
                   </select>
-                  <input type="date" value={taskForm.workDate} onChange={(event) => setTaskForm({ ...taskForm, workDate: event.target.value })} />
                 </div>
+                <div className="scheduleGrid" aria-label="任务时间安排">
+                  <label className="fieldLabel">
+                    开始日期
+                    <input type="date" value={taskForm.startDate} onChange={(event) => setTaskForm({ ...taskForm, startDate: event.target.value })} />
+                  </label>
+                  <label className="fieldLabel">
+                    截止日期
+                    <input type="date" value={taskForm.dueDate} onChange={(event) => setTaskForm({ ...taskForm, dueDate: event.target.value })} />
+                  </label>
+                  <label className="fieldLabel">
+                    下次推进
+                    <input
+                      type="date"
+                      value={taskForm.nextActionDate}
+                      onChange={(event) => setTaskForm({ ...taskForm, nextActionDate: event.target.value })}
+                    />
+                  </label>
+                </div>
+                {editingTask ? <p className="formHint">首次记录：{taskForm.workDate}</p> : null}
                 <textarea className="smallTextarea" value={taskForm.note} onChange={(event) => setTaskForm({ ...taskForm, note: event.target.value })} placeholder="补充说明" />
+                {editingTask ? (
+                  <div className="progressTimeline">
+                    <div className="timelineHead">
+                      <h3>任务进度时间线</h3>
+                      <span>{taskProgresses.filter((progress) => progress.task_id === editingTask.id).length}</span>
+                    </div>
+                    <div className="timelineList">
+                      {taskProgresses
+                        .filter((progress) => progress.task_id === editingTask.id)
+                        .map((progress) => (
+                          <article className="timelineEntry" key={progress.id}>
+                            <strong>{progress.progress_date}</strong>
+                            <p>{progress.content}</p>
+                            <small>
+                              {progress.status_after ? statusLabels[progress.status_after] : "未更新状态"}
+                              {progress.next_action_date ? ` / 下次推进 ${progress.next_action_date}` : ""}
+                            </small>
+                          </article>
+                        ))}
+                      {!taskProgresses.some((progress) => progress.task_id === editingTask.id) ? <p className="empty">这项任务还没有进度记录。</p> : null}
+                    </div>
+                  </div>
+                ) : null}
               </div>
             </div>
+              </div>
+            ) : null}
 
             <div className="panel listPanel taskListPanel">
               <div className="panelHead">
                 <div>
                   <h2>任务筛选</h2>
-                  <p>{allTasks.length ? `${allTasks.length} 条结果` : "暂无匹配任务。"}</p>
+                  <p>{visibleTasks.length ? `${visibleTasks.length} 条结果` : "暂无匹配任务。"}</p>
                 </div>
-                <button className="secondary compact" type="button" onClick={() => setTaskFilters({ projectId: "", status: "", type: "" })}>
-                  <RefreshCcw size={16} />
-                  重置
-                </button>
+                <div className="inlineActions">
+                  <button className="secondary compact" type="button" onClick={() => setTaskFilters({ projectId: "", status: "", type: "", schedule: "" })}>
+                    <RefreshCcw size={16} />
+                    重置
+                  </button>
+                  <button className="primary compact" type="button" onClick={openNewTask}>
+                    <Plus size={16} />
+                    新增任务
+                  </button>
+                </div>
               </div>
               <div className="filters">
                 <select value={taskFilters.projectId} onChange={(event) => setTaskFilters({ ...taskFilters, projectId: event.target.value })}>
@@ -1076,15 +1490,27 @@ export default function Home() {
                     </option>
                   ))}
                 </select>
+                <select value={taskFilters.schedule} onChange={(event) => setTaskFilters({ ...taskFilters, schedule: event.target.value })}>
+                  <option value="">全部时间</option>
+                  <option value="today">今天需推进</option>
+                  <option value="upcoming">7 天内截止</option>
+                  <option value="overdue">已逾期</option>
+                  <option value="no-deadline">未设置截止</option>
+                </select>
               </div>
               <div className="tableList">
-                {allTasks.map((task) => (
+                {visibleTasks.map((task) => (
                   <article className="listRow taskManageRow" key={task.id}>
                     <div>
                       <strong>{task.title}</strong>
                       <p>
-                        {task.project_name} / {task.work_date} / {typeLabels[task.type]} / {priorityLabels[task.priority]}
+                        {task.project_name} / {typeLabels[task.type]} / {priorityLabels[task.priority]}
                       </p>
+                      <div className="taskTiming">
+                        <span>下次推进 {task.next_action_date}</span>
+                        {task.start_date ? <span>开始 {task.start_date}</span> : null}
+                        {deadlineText(task, workDate) ? <span className={task.due_date && task.due_date < workDate ? "overdue" : ""}>{deadlineText(task, workDate)}</span> : null}
+                      </div>
                     </div>
                     <select value={task.status} onChange={(event) => updateStatus(task.id, event.target.value as TaskStatus)}>
                       {statuses.map((status) => (
@@ -1101,7 +1527,7 @@ export default function Home() {
                     </button>
                   </article>
                 ))}
-                {!allTasks.length ? <p className="empty">没有找到任务。</p> : null}
+                {!visibleTasks.length ? <p className="empty">没有找到任务。</p> : null}
               </div>
             </div>
           </section>
@@ -1109,22 +1535,35 @@ export default function Home() {
 
         {view === "projects" ? (
           <section className="managementGrid projectManagement">
-            <div className="panel reportGeneratePanel">
+            {projectModalMode === "create" ? (
+              <div className="modalBackdrop" role="presentation" onMouseDown={() => setProjectModalMode(null)}>
+                <div
+                  className="panel reportGeneratePanel modalShell projectFormModal"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="project-create-title"
+                  onMouseDown={(event) => event.stopPropagation()}
+                >
               <div className="panelHead">
                 <div>
-                  <h2>新增项目</h2>
+                  <h2 id="project-create-title">新增项目</h2>
                   <p>轻量维护项目归属，任务和报告会按项目归类。</p>
                 </div>
-                <button className="primary compact" type="button" onClick={createProject} disabled={loading === "create-project"}>
-                  {loading === "create-project" ? <Loader2 className="spin" size={16} /> : <FolderKanban size={16} />}
-                  创建
-                </button>
+                <div className="inlineActions">
+                  <button className="secondary compact" type="button" onClick={() => setProjectModalMode(null)}>取消</button>
+                  <button className="primary compact" type="button" onClick={createProject} disabled={loading === "create-project"}>
+                    {loading === "create-project" ? <Loader2 className="spin" size={16} /> : <FolderKanban size={16} />}
+                    创建
+                  </button>
+                </div>
               </div>
               <div className="formStack">
                 <input value={projectForm.name} onChange={(event) => setProjectForm({ ...projectForm, name: event.target.value })} placeholder="项目名称" />
                 <textarea className="smallTextarea" value={projectForm.description} onChange={(event) => setProjectForm({ ...projectForm, description: event.target.value })} placeholder="项目描述" />
               </div>
             </div>
+              </div>
+            ) : null}
 
             <div className="panel listPanel projectListPanel">
               <div className="panelHead">
@@ -1132,10 +1571,21 @@ export default function Home() {
                   <h2>项目列表</h2>
                   <p>{projects.length ? `${projects.length} 个项目` : "还没有项目。"}</p>
                 </div>
+                <button
+                  className="primary compact"
+                  type="button"
+                  onClick={() => {
+                    setProjectForm({ name: "", description: "" });
+                    setProjectModalMode("create");
+                  }}
+                >
+                  <Plus size={16} />
+                  新增项目
+                </button>
               </div>
               <div className="projectGrid">
                 {projects.map((project) => {
-                  const count = projectTaskCounts.get(project.id) ?? { total: 0, blocked: 0, unfinished: 0 };
+                  const count = projectTaskCounts.get(project.id) ?? { total: 0, blocked: 0, unfinished: 0, overdue: 0, dueSoon: 0 };
                   return (
                     <article className={selectedProject?.id === project.id ? "projectItem selected" : "projectItem"} key={project.id}>
                       <button className="projectSummary" type="button" onClick={() => setSelectedProjectId(project.id)}>
@@ -1149,6 +1599,8 @@ export default function Home() {
                         <span>任务 {count.total}</span>
                         <span>未完成 {count.unfinished}</span>
                         <span>阻塞 {count.blocked}</span>
+                        {count.dueSoon ? <span className="metricWarning">临期 {count.dueSoon}</span> : null}
+                        {count.overdue ? <span className="metricDanger">逾期 {count.overdue}</span> : null}
                       </div>
                     </article>
                   );
@@ -1170,6 +1622,10 @@ export default function Home() {
                         </option>
                       ))}
                     </select>
+                    <button className="secondary compact" type="button" onClick={() => setProjectModalMode("edit")}>
+                      <Pencil size={16} />
+                      编辑
+                    </button>
                     <button className="secondary compact" type="button" onClick={() => updateProjectStatus(selectedProject.id, "archived")}>
                       <Archive size={16} />
                       归档
@@ -1178,7 +1634,7 @@ export default function Home() {
                       className="secondary compact"
                       type="button"
                       onClick={() => {
-                        setTaskFilters({ projectId: selectedProject.id, status: "", type: "" });
+                        setTaskFilters({ projectId: selectedProject.id, status: "", type: "", schedule: "" });
                         setView("tasks");
                       }}
                     >
@@ -1192,7 +1648,24 @@ export default function Home() {
               </div>
               {selectedProject ? (
                 <div className="detailGrid">
-                  <div className="projectMaintenance">
+                  {projectModalMode === "edit" ? (
+                    <div className="modalBackdrop" role="presentation" onMouseDown={() => setProjectModalMode(null)}>
+                      <div
+                        className="panel projectMaintenance modalShell projectFormModal"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="project-edit-title"
+                        onMouseDown={(event) => event.stopPropagation()}
+                      >
+                    <div className="panelHead">
+                      <div>
+                        <h2 id="project-edit-title">编辑项目</h2>
+                        <p>维护项目名称和描述。</p>
+                      </div>
+                      <button className="iconButton" type="button" onClick={() => setProjectModalMode(null)} title="关闭" aria-label="关闭项目编辑">
+                        <X size={18} />
+                      </button>
+                    </div>
                     <h3>基础信息</h3>
                     <div className="formStack">
                       <input
@@ -1211,7 +1684,9 @@ export default function Home() {
                         保存项目信息
                       </button>
                     </div>
-                  </div>
+                      </div>
+                    </div>
+                  ) : null}
                   <div>
                     <h3>关联任务</h3>
                     <div className="tableList compactList">
@@ -1219,7 +1694,8 @@ export default function Home() {
                         <article className="miniRow" key={task.id}>
                           <strong>{task.title}</strong>
                           <span>
-                            {statusLabels[task.status]} / {typeLabels[task.type]} / {task.work_date}
+                            {statusLabels[task.status]} / 下次推进 {task.next_action_date}
+                            {task.due_date ? ` / 截止 ${task.due_date}` : ""}
                           </span>
                         </article>
                       ))}
@@ -1227,20 +1703,18 @@ export default function Home() {
                     </div>
                   </div>
                   <div>
-                    <h3>最近工作日志</h3>
+                    <h3>最近任务进度</h3>
                     <div className="tableList compactList">
-                      {worklogs
-                        .filter((log) => selectedProjectTasks.some((task) => log.parsed_task_ids?.includes(task.id)))
+                      {taskProgresses
+                        .filter((progress) => progress.project_id === selectedProject.id)
                         .slice(0, 5)
-                        .map((log) => (
-                          <article className="miniRow" key={log.id}>
-                            <strong>{log.work_date}</strong>
-                            <span>{log.raw_input}</span>
+                        .map((progress) => (
+                          <article className="miniRow" key={progress.id}>
+                            <strong>{progress.progress_date} / {progress.task_title}</strong>
+                            <span>{progress.content}</span>
                           </article>
                         ))}
-                      {!worklogs.filter((log) => selectedProjectTasks.some((task) => log.parsed_task_ids?.includes(task.id))).length ? (
-                        <p className="empty">还没有关联工作日志。</p>
-                      ) : null}
+                      {!taskProgresses.some((progress) => progress.project_id === selectedProject.id) ? <p className="empty">还没有任务进度记录。</p> : null}
                     </div>
                   </div>
                 </div>

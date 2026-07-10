@@ -173,6 +173,22 @@ nav button.active {
   margin-bottom: 8px;
 }
 
+.topbarActions {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.buttonCount {
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  font-size: 11px;
+}
+
 .eyebrow {
   margin: 0 0 4px;
   font-size: 12px;
@@ -485,10 +501,124 @@ button:disabled {
   overflow: hidden;
 }
 
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(7, 16, 13, 0.54);
+  backdrop-filter: blur(7px);
+  animation: modalFade 140ms ease-out;
+}
+
+.modalShell {
+  width: min(720px, calc(100vw - 48px));
+  max-height: min(88vh, 880px);
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  border-radius: 14px;
+  background: rgba(250, 252, 248, 0.98);
+  box-shadow: 0 30px 90px rgba(7, 18, 14, 0.28);
+  animation: modalRise 180ms ease-out;
+}
+
+.modalHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.modalHead h2,
+.modalHead .eyebrow {
+  margin-bottom: 0;
+}
+
+.captureModal {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(1180px, calc(100vw - 64px));
+  height: min(86vh, 840px);
+  overflow: hidden;
+}
+
+.captureModalGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.captureModalGrid.hasCandidates {
+  grid-template-columns: minmax(300px, 0.72fr) minmax(540px, 1.28fr);
+}
+
+.captureModalGrid > .panel {
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.captureModalGrid > .panel + .panel {
+  border-left: 1px solid var(--line);
+}
+
+.captureModalGrid:not(.hasCandidates) > .panel:nth-child(2) {
+  display: none;
+}
+
+.captureModal .inputPanel {
+  grid-column: auto;
+  grid-row: auto;
+  grid-template-rows: auto minmax(170px, 1fr) auto;
+  overflow: hidden;
+}
+
+.captureModalGrid > .panel:nth-child(2) {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.taskFormModal {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(820px, calc(100vw - 48px));
+  max-height: min(88vh, 860px);
+}
+
+.taskFormModal > .formStack {
+  min-height: 0;
+  overflow: auto;
+  padding-right: 3px;
+}
+
+.projectFormModal {
+  width: min(620px, calc(100vw - 48px));
+  max-height: min(82vh, 680px);
+}
+
+@keyframes modalFade {
+  from { opacity: 0; }
+}
+
+@keyframes modalRise {
+  from { opacity: 0; transform: translateY(10px) scale(0.99); }
+}
+
 .todayCockpit {
   display: grid;
-  grid-template-columns: minmax(320px, 0.84fr) minmax(420px, 1.08fr) minmax(360px, 1.08fr);
-  grid-template-rows: minmax(0, 0.88fr) minmax(0, 1.12fr);
+  grid-template-columns: minmax(640px, 1.85fr) minmax(330px, 0.65fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 14px;
   height: 100%;
   min-height: 0;
@@ -500,25 +630,14 @@ button:disabled {
   height: 100%;
 }
 
-.todayCockpit > .panel:nth-child(2) {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  overflow: hidden;
-}
-
-.todayCockpit .inputPanel {
+.todayCockpit > .taskPanel {
   grid-column: 1;
-  grid-row: 1 / 3;
-}
-
-.todayCockpit > .panel:nth-child(3) {
-  grid-column: 2;
-  grid-row: 2;
+  grid-row: 1;
 }
 
 .todayCockpit > .reportPanel {
-  grid-column: 3;
-  grid-row: 1 / 3;
+  grid-column: 2;
+  grid-row: 1;
 }
 
 .todayCockpit > .worklogPanel {
@@ -528,6 +647,8 @@ button:disabled {
 .candidateList,
 .taskGroups {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(430px, 1fr));
+  align-content: start;
   gap: 10px;
   min-height: 0;
   overflow: auto;
@@ -556,7 +677,7 @@ button:disabled {
 
 .taskRadar {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -582,6 +703,12 @@ button:disabled {
   border-color: rgba(193, 125, 24, 0.32);
   background: #fff7e8;
   color: #765014;
+}
+
+.taskRadar .dangerMetric {
+  border-color: rgba(190, 61, 61, 0.3);
+  background: #fff3f2;
+  color: #8e3030;
 }
 
 .candidate,
@@ -616,10 +743,25 @@ button:disabled {
     minmax(104px, 0.6fr)
     minmax(94px, 0.54fr)
     minmax(78px, 0.44fr)
-    minmax(130px, 0.66fr)
     38px;
   gap: 8px;
   align-items: center;
+}
+
+.candidateSchedule,
+.scheduleGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 9px;
+  border: 1px solid rgba(217, 224, 219, 0.76);
+  border-radius: 9px;
+  background: rgba(244, 248, 244, 0.64);
+}
+
+.candidateSchedule .fieldLabel,
+.scheduleGrid .fieldLabel {
+  gap: 4px;
 }
 
 .candidateNote {
@@ -629,6 +771,7 @@ button:disabled {
 
 .taskGroup {
   padding: 10px;
+  height: max-content;
 }
 
 .taskGroup h3 {
@@ -642,12 +785,22 @@ button:disabled {
 
 .task {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 126px;
+  grid-template-columns: minmax(0, 1fr) 126px 38px 38px;
   align-items: center;
   gap: 12px;
   padding: 9px;
   margin-top: 7px;
   background: #fff;
+}
+
+.task.progressOpen {
+  align-items: start;
+}
+
+.activeIcon {
+  border-color: rgba(15, 117, 102, 0.48);
+  background: #eaf4ef;
+  color: var(--accent-strong);
 }
 
 .task strong {
@@ -658,6 +811,96 @@ button:disabled {
 .task p {
   margin: 4px 0 0;
   font-size: 13px;
+}
+
+.taskTiming {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.taskTiming span {
+  border: 1px solid rgba(217, 224, 219, 0.9);
+  border-radius: 999px;
+  background: #f6f8f5;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.3;
+  padding: 3px 7px;
+}
+
+.taskTiming span.overdue {
+  border-color: rgba(190, 61, 61, 0.26);
+  background: #fff2f1;
+  color: var(--danger);
+}
+
+.progressComposer {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 8px;
+  border-top: 1px solid rgba(217, 224, 219, 0.88);
+  margin-top: 2px;
+  padding-top: 10px;
+}
+
+.progressComposer textarea,
+.progressEdit textarea {
+  min-height: 74px;
+  resize: vertical;
+}
+
+.progressComposerActions {
+  display: grid;
+  grid-template-columns: minmax(112px, 0.7fr) minmax(142px, 0.9fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.progressList {
+  display: grid;
+  gap: 7px;
+}
+
+.progressEntry,
+.progressEdit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  border: 1px solid rgba(217, 224, 219, 0.76);
+  border-radius: 8px;
+  background: #fbfcf9;
+  padding: 8px 9px;
+}
+
+.progressEntry p {
+  margin: 0 0 4px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.progressEntry small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.progressEntryActions {
+  display: flex;
+  gap: 6px;
+}
+
+.progressEdit {
+  grid-template-columns: 1fr;
+}
+
+.progressEmpty {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 2px 0 0;
 }
 
 .reportPanel {
@@ -817,7 +1060,7 @@ button:disabled {
 }
 
 .taskManagement {
-  grid-template-columns: minmax(300px, 0.62fr) minmax(0, 1.38fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -837,18 +1080,26 @@ button:disabled {
   border-color: rgba(15, 117, 102, 0.18);
 }
 
+.taskListPanel .tableList {
+  gap: 7px;
+}
+
+.taskListPanel .taskManageRow {
+  padding: 9px 11px;
+}
+
 .projectManagement {
-  grid-template-columns: minmax(260px, 0.7fr) minmax(380px, 1.08fr) minmax(420px, 1.22fr);
+  grid-template-columns: minmax(320px, 0.7fr) minmax(0, 1.3fr);
   grid-template-rows: minmax(0, 1fr);
   gap: 14px;
 }
 
-.projectManagement > .panel:first-child,
-.projectManagement > .projectListPanel {
+.projectManagement > .projectListPanel,
+.projectManagement > .detailPanel {
   min-height: 0;
 }
 
-.projectManagement > .panel:first-child {
+.projectManagement > .projectListPanel {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
@@ -909,7 +1160,7 @@ button:disabled {
 
 .filters {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 140px) minmax(0, 140px);
+  grid-template-columns: minmax(0, 1fr) repeat(3, minmax(0, 140px));
   gap: 10px;
   margin-bottom: 14px;
   padding: 10px;
@@ -1034,6 +1285,76 @@ button:disabled {
   padding: 4px 8px;
 }
 
+.metrics span.metricWarning {
+  background: #fff5e4;
+  color: #88560e;
+}
+
+.metrics span.metricDanger {
+  background: #fff0ef;
+  color: var(--danger);
+}
+
+.formHint {
+  color: var(--muted);
+  font-size: 12px;
+  margin: -2px 0 0;
+}
+
+.progressTimeline {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid rgba(217, 224, 219, 0.84);
+  margin-top: 4px;
+  padding-top: 10px;
+}
+
+.timelineHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.timelineHead h3 {
+  margin: 0;
+}
+
+.timelineHead span {
+  border: 1px solid rgba(15, 117, 102, 0.18);
+  border-radius: 999px;
+  background: #edf6f2;
+  color: var(--accent);
+  font-size: 11px;
+  padding: 3px 7px;
+}
+
+.timelineList {
+  display: grid;
+  gap: 7px;
+  max-height: 248px;
+  overflow: auto;
+}
+
+.timelineEntry {
+  border-left: 2px solid rgba(15, 117, 102, 0.52);
+  background: rgba(244, 248, 244, 0.7);
+  padding: 7px 9px;
+}
+
+.timelineEntry strong,
+.timelineEntry small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.timelineEntry p {
+  margin: 4px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .projectActions {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 92px 68px 38px;
@@ -1057,6 +1378,7 @@ button:disabled {
 
 .projectDetailActions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
   justify-content: flex-end;
@@ -1088,10 +1410,29 @@ button:disabled {
 
 .detailGrid {
   display: grid;
-  grid-template-columns: 1fr;
-  grid-auto-rows: minmax(0, auto);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
   gap: 12px;
   min-height: 0;
+  overflow: auto;
+}
+
+.detailGrid > .modalBackdrop {
+  position: fixed;
+  display: grid;
+  border: 0;
+  border-radius: 0;
+  background: rgba(7, 16, 13, 0.54);
+  padding: 24px;
+  overflow: visible;
+}
+
+.detailGrid > .modalBackdrop > .projectMaintenance {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  height: auto;
+  min-height: 0;
+  padding: 16px;
   overflow: auto;
 }
 
@@ -1334,7 +1675,32 @@ button:disabled {
   }
 
   .todayCockpit {
-    min-width: 920px;
+    min-width: 1040px;
+  }
+
+  .captureModal {
+    width: calc(100vw - 32px);
+    height: 92vh;
+  }
+
+  .captureModalGrid.hasCandidates {
+    grid-template-columns: 1fr;
+    overflow: auto;
+  }
+
+  .captureModalGrid > .panel {
+    height: auto;
+    min-height: 320px;
+  }
+
+  .captureModalGrid > .panel + .panel {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
+  .captureModalGrid > .panel:nth-child(2),
+  .captureModal .candidateList {
+    overflow: visible;
   }
 
   .projectGrid {
@@ -1354,8 +1720,26 @@ button:disabled {
     flex-direction: column;
   }
 
+  .modalBackdrop {
+    padding: 10px;
+  }
+
+  .modalShell,
+  .taskFormModal,
+  .projectFormModal {
+    width: calc(100vw - 20px);
+    max-height: 94vh;
+  }
+
+  .topbarActions {
+    align-items: stretch;
+    flex-direction: column-reverse;
+  }
+
   .formGrid,
   .candidateGrid,
+  .candidateSchedule,
+  .scheduleGrid,
   .task,
   .taskFormGrid,
   .filters,

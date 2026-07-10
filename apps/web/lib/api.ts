@@ -45,6 +45,10 @@ export type Task = {
   status: TaskStatus;
   priority: Priority;
   work_date: string;
+  start_date: string | null;
+  due_date: string | null;
+  next_action_date: string;
+  completed_at: string | null;
   note: string | null;
   source_log_id: string | null;
   created_at: string;
@@ -58,6 +62,9 @@ export type Candidate = {
   status: TaskStatus;
   priority: Priority;
   workDate: string;
+  startDate?: string | null;
+  dueDate?: string | null;
+  nextActionDate?: string | null;
   note: string | null;
 };
 
@@ -67,6 +74,20 @@ export type WorkLog = {
   work_date: string;
   parsed_task_ids: string[] | null;
   created_at: string;
+};
+
+export type TaskProgress = {
+  id: string;
+  task_id: string;
+  task_title: string;
+  project_id: string;
+  project_name: string;
+  progress_date: string;
+  content: string;
+  status_after: TaskStatus | null;
+  next_action_date: string | null;
+  created_at: string;
+  updated_at: string;
 };
 
 export type GeneratedReport = {
@@ -140,6 +161,9 @@ export const api = {
     status: TaskStatus;
     priority: Priority;
     workDate: string;
+    startDate?: string | null;
+    dueDate?: string | null;
+    nextActionDate?: string | null;
     note?: string | null;
   }) =>
     request<Task>("/api/tasks", {
@@ -155,6 +179,9 @@ export const api = {
       status: TaskStatus;
       priority: Priority;
       workDate: string;
+      startDate: string | null;
+      dueDate: string | null;
+      nextActionDate: string | null;
       note: string | null;
     }>,
   ) =>
@@ -164,6 +191,28 @@ export const api = {
     }),
   deleteTask: (taskId: string) =>
     request<{ deleted: boolean }>(`/api/tasks/${taskId}`, {
+      method: "DELETE",
+    }),
+  listTaskProgresses: (filters: { date?: string; startDate?: string; endDate?: string; taskId?: string; projectId?: string } = {}) =>
+    request<TaskProgress[]>(`/api/task-progresses${taskQuery(filters)}`),
+  createTaskProgress: (
+    taskId: string,
+    payload: { progressDate: string; content: string; statusAfter?: TaskStatus | null; nextActionDate?: string | null },
+  ) =>
+    request<TaskProgress>(`/api/tasks/${taskId}/progresses`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateTaskProgress: (
+    progressId: string,
+    payload: Partial<{ progressDate: string; content: string; statusAfter: TaskStatus | null; nextActionDate: string | null }>,
+  ) =>
+    request<TaskProgress>(`/api/task-progresses/${progressId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteTaskProgress: (progressId: string) =>
+    request<{ deleted: boolean }>(`/api/task-progresses/${progressId}`, {
       method: "DELETE",
     }),
   parseWorklog: (rawInput: string, workDate: string) =>
@@ -184,6 +233,9 @@ export const api = {
           status: task.status,
           priority: task.priority,
           workDate: task.workDate,
+          startDate: task.startDate || null,
+          dueDate: task.dueDate || null,
+          nextActionDate: task.nextActionDate || null,
           note: task.note,
         })),
       }),

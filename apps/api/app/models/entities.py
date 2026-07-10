@@ -52,7 +52,12 @@ class Task(Base):
         Enum(TaskStatus), default=TaskStatus.todo, nullable=False, index=True
     )
     priority: Mapped[Priority] = mapped_column(Enum(Priority), default=Priority.medium, nullable=False)
+    # Preserves the date a task entered the work record; scheduling is tracked separately.
     work_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    start_date: Mapped[date | None] = mapped_column(Date, index=True)
+    due_date: Mapped[date | None] = mapped_column(Date, index=True)
+    next_action_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     note: Mapped[str | None] = mapped_column(Text)
     source_log_id: Mapped[str | None] = mapped_column(ForeignKey("work_logs.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
@@ -62,6 +67,24 @@ class Task(Base):
 
     project: Mapped[Project] = relationship(back_populates="tasks")
     source_log: Mapped[WorkLog | None] = relationship(back_populates="tasks")
+    progresses: Mapped[list["TaskProgress"]] = relationship(back_populates="task", cascade="all, delete-orphan")
+
+
+class TaskProgress(Base):
+    __tablename__ = "task_progresses"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("progress"))
+    task_id: Mapped[str] = mapped_column(ForeignKey("tasks.id"), nullable=False, index=True)
+    progress_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    status_after: Mapped[TaskStatus | None] = mapped_column(Enum(TaskStatus), index=True)
+    next_action_date: Mapped[date | None] = mapped_column(Date, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    task: Mapped[Task] = relationship(back_populates="progresses")
 
 
 class Report(Base):

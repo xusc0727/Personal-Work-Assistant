@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
-from app.models.entities import Report, Task
+from app.models.entities import Report, Task, TaskProgress
 from app.models.enums import ReportType
 from app.schemas.common import ok
 from app.schemas.report import GeneratedReport, ReportCreate, ReportGenerateRequest, ReportOut, ReportUpdate
@@ -16,20 +16,20 @@ router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 @router.post("/generate")
 def generate_report(payload: ReportGenerateRequest, db: Session = Depends(get_db)):
-    tasks = db.scalars(
-        select(Task)
-        .options(joinedload(Task.project))
-        .where(Task.work_date >= payload.start_date, Task.work_date <= payload.end_date)
-        .order_by(Task.project_id, Task.work_date)
+    progresses = db.scalars(
+        select(TaskProgress)
+        .options(joinedload(TaskProgress.task).joinedload(Task.project))
+        .where(TaskProgress.progress_date >= payload.start_date, TaskProgress.progress_date <= payload.end_date)
+        .order_by(TaskProgress.progress_date, TaskProgress.created_at)
     ).all()
-    if not tasks:
-        raise HTTPException(status_code=400, detail="没有可生成报告的数据")
+    if not progresses:
+        raise HTTPException(status_code=400, detail="没有可生成报告的任务进度")
     title = (
         f"{payload.start_date.isoformat()} 日报"
         if payload.type == ReportType.daily
         else f"{payload.start_date.isoformat()} 至 {payload.end_date.isoformat()} 周报"
     )
-    content = generate_report_content(payload.type, payload.start_date, payload.end_date, tasks)
+    content = generate_report_content(payload.type, payload.start_date, payload.end_date, progresses)
     return ok(GeneratedReport(title=title, content=content).model_dump())
 
 

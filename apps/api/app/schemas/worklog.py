@@ -21,6 +21,9 @@ class TaskCandidate(BaseModel):
     status: TaskStatus = TaskStatus.todo
     priority: Priority = Priority.medium
     work_date: date = Field(alias="workDate")
+    start_date: date | None = Field(default=None, alias="startDate")
+    due_date: date | None = Field(default=None, alias="dueDate")
+    next_action_date: date | None = Field(default=None, alias="nextActionDate")
     note: str | None = Field(default=None, max_length=2000)
 
     model_config = {"populate_by_name": True}

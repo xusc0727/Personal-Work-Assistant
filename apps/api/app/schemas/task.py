@@ -13,6 +13,9 @@ class TaskCreate(BaseModel):
     status: TaskStatus = TaskStatus.todo
     priority: Priority = Priority.medium
     work_date: date = Field(alias="workDate")
+    start_date: date | None = Field(default=None, alias="startDate")
+    due_date: date | None = Field(default=None, alias="dueDate")
+    next_action_date: date | None = Field(default=None, alias="nextActionDate")
     note: str | None = Field(default=None, max_length=2000)
 
     model_config = {"populate_by_name": True}
@@ -25,6 +28,9 @@ class TaskUpdate(BaseModel):
     status: TaskStatus | None = None
     priority: Priority | None = None
     work_date: date | None = Field(default=None, alias="workDate")
+    start_date: date | None = Field(default=None, alias="startDate")
+    due_date: date | None = Field(default=None, alias="dueDate")
+    next_action_date: date | None = Field(default=None, alias="nextActionDate")
     note: str | None = Field(default=None, max_length=2000)
 
     model_config = {"populate_by_name": True}
@@ -39,6 +45,10 @@ class TaskOut(BaseModel):
     status: TaskStatus
     priority: Priority
     work_date: date
+    start_date: date | None
+    due_date: date | None
+    next_action_date: date
+    completed_at: datetime | None
     note: str | None
     source_log_id: str | None
     created_at: datetime
